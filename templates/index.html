@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apple Media Formatter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script>
+        // Pass presets from Flask to JS
+        window.IMAGE_PRESETS = {{ image_presets | tojson }};
+        window.VIDEO_PRESETS = {{ video_presets | tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div x-data="appState" class="max-w-3xl mx-auto px-4 py-12">
+
+        <!-- Header -->
+        <div class="text-center mb-10">
+            <div class="inline-flex items-center justify-center w-14 h-14 bg-indigo-100 rounded-2xl mb-4">
+                <svg class="w-7 h-7 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                          d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                </svg>
+            </div>
+            <h1 class="text-3xl font-bold text-gray-900">Apple Media Formatter</h1>
+            <p class="text-gray-500 mt-2">Resize images & videos for the App Store</p>
+        </div>
+
+        <!-- Step Indicator -->
+        <div class="flex items-center justify-center gap-2 mb-10">
+            <template x-for="(s, i) in ['Upload', 'Configure', 'Process', 'Done']" :key="i">
+                <div class="flex items-center">
+                    <div class="flex items-center gap-1.5">
+                        <div class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition-colors"
+                             :class="(['upload','configure','processing','done'].indexOf(step) >= i)
+                                 ? 'bg-indigo-600 text-white'
+                                 : 'bg-gray-200 text-gray-500'">
+                            <span x-text="i + 1"></span>
+                        </div>
+                        <span class="text-sm font-medium hidden sm:inline"
+                              :class="(['upload','configure','processing','done'].indexOf(step) >= i) ? 'text-gray-900' : 'text-gray-400'"
+                              x-text="s"></span>
+                    </div>
+                    <div x-show="i < 3" class="w-8 h-px mx-2"
+                         :class="(['upload','configure','processing','done'].indexOf(step) > i) ? 'bg-indigo-600' : 'bg-gray-200'"></div>
+                </div>
+            </template>
+        </div>
+
+        <!-- Error Banner -->
+        <div x-show="errorMessage" x-transition class="mb-6 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm flex items-center gap-2">
+            <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+            </svg>
+            <span x-text="errorMessage"></span>
+        </div>
+
+        <!-- STEP 1: Upload -->
+        <div x-show="step === 'upload'" x-transition class="fade-in">
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
+                <!-- Drop Zone -->
+                <div class="drop-zone border-2 border-dashed border-gray-300 rounded-xl p-10 text-center cursor-pointer"
+                     :class="{ 'drag-over': dragOver }"
+                     @dragover.prevent="dragOver = true"
+                     @dragleave.prevent="dragOver = false"
+                     @drop.prevent="handleDrop($event)"
+                     @click="$refs.fileInput.click()">
+                    <input type="file" x-ref="fileInput" multiple accept="image/*,video/*" class="hidden"
+                           @change="handleFileInput($event)">
+                    <svg class="w-12 h-12 text-gray-400 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                              d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                    </svg>
+                    <p class="text-gray-600 font-medium">Drop files here or click to browse</p>
+                    <p class="text-gray-400 text-sm mt-1">Images (PNG, JPG, WEBP...) & Videos (MOV, MP4...)</p>
+                </div>
+
+                <!-- File List -->
+                <div x-show="files.length > 0" class="mt-6 space-y-2">
+                    <div class="flex items-center justify-between mb-3">
+                        <h3 class="text-sm font-semibold text-gray-700" x-text="`${files.length} file${files.length > 1 ? 's' : ''} selected`"></h3>
+                        <button @click="files = []" class="text-xs text-red-500 hover:text-red-700 font-medium">Clear all</button>
+                    </div>
+                    <template x-for="(file, index) in files" :key="index">
+                        <div class="flex items-center justify-between py-2 px-3 bg-gray-50 rounded-lg">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <!-- Image icon -->
+                                <svg x-show="fileIcon(file.name) === 'image'" class="w-5 h-5 text-indigo-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+                                </svg>
+                                <!-- Video icon -->
+                                <svg x-show="fileIcon(file.name) === 'video'" class="w-5 h-5 text-purple-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                                </svg>
+                                <div class="min-w-0">
+                                    <p class="text-sm text-gray-700 truncate" x-text="file.name"></p>
+                                    <p class="text-xs text-gray-400" x-text="formatSize(file.size)"></p>
+                                </div>
+                            </div>
+                            <button @click="removeFile(index)" class="text-gray-400 hover:text-red-500 ml-2 shrink-0">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Upload Button -->
+                <button @click="uploadFiles()"
+                        :disabled="!files.length || uploading"
+                        class="mt-6 w-full py-3 px-4 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2">
+                    <svg x-show="uploading" class="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                    </svg>
+                    <span x-text="uploading ? 'Uploading...' : 'Upload & Continue'"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- STEP 2: Configure Dimensions -->
+        <div x-show="step === 'configure'" x-transition class="fade-in">
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
+
+                <!-- Image Presets -->
+                <div x-show="hasImages" class="mb-8">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-semibold text-gray-900">Image Dimensions</h2>
+                        <button @click="selectAllImages()" class="text-sm text-indigo-600 hover:text-indigo-800 font-medium">
+                            <span x-text="selectedImagePresets.length === Object.keys(window.IMAGE_PRESETS).length ? 'Deselect All' : 'Select All'"></span>
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <template x-for="(preset, key) in window.IMAGE_PRESETS" :key="key">
+                            <div @click="togglePreset(key, 'image')"
+                                 class="preset-card border rounded-xl p-4 cursor-pointer select-none"
+                                 :class="isSelected(key, 'image') ? 'selected' : 'border-gray-200 hover:border-gray-300'">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-5 h-5 rounded border-2 flex items-center justify-center shrink-0 transition-colors"
+                                         :class="isSelected(key, 'image') ? 'bg-indigo-600 border-indigo-600' : 'border-gray-300'">
+                                        <svg x-show="isSelected(key, 'image')" class="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/>
+                                        </svg>
+                                    </div>
+                                    <div>
+                                        <p class="text-sm font-medium text-gray-800" x-text="preset.label"></p>
+                                        <p class="text-xs text-gray-400" x-text="`${preset.width} x ${preset.height}px`"></p>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Video Presets -->
+                <div x-show="hasVideos" class="mb-8">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-semibold text-gray-900">Video Dimensions</h2>
+                        <button @click="selectAllVideos()" class="text-sm text-indigo-600 hover:text-indigo-800 font-medium">
+                            <span x-text="selectedVideoPresets.length === Object.keys(window.VIDEO_PRESETS).length ? 'Deselect All' : 'Select All'"></span>
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <template x-for="(preset, key) in window.VIDEO_PRESETS" :key="key">
+                            <div @click="togglePreset(key, 'video')"
+                                 class="preset-card border rounded-xl p-4 cursor-pointer select-none"
+                                 :class="isSelected(key, 'video') ? 'selected' : 'border-gray-200 hover:border-gray-300'">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-5 h-5 rounded border-2 flex items-center justify-center shrink-0 transition-colors"
+                                         :class="isSelected(key, 'video') ? 'bg-purple-600 border-purple-600' : 'border-gray-300'">
+                                        <svg x-show="isSelected(key, 'video')" class="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/>
+                                        </svg>
+                                    </div>
+                                    <div>
+                                        <p class="text-sm font-medium text-gray-800" x-text="preset.label"></p>
+                                        <p class="text-xs text-gray-400" x-text="`${preset.width} x ${preset.height}px  |  H.264, 30fps, AAC`"></p>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                    <p class="text-xs text-gray-400 mt-2">Videos are encoded to H.264 with AAC audio (256kbps, 48kHz stereo)</p>
+                </div>
+
+                <!-- Actions -->
+                <div class="flex gap-3">
+                    <button @click="step = 'upload'" class="py-3 px-6 border border-gray-300 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors">
+                        Back
+                    </button>
+                    <button @click="startProcessing()"
+                            :disabled="!selectedImagePresets.length && !selectedVideoPresets.length"
+                            class="flex-1 py-3 px-4 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                        Start Processing
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- STEP 3: Processing -->
+        <div x-show="step === 'processing'" x-transition class="fade-in">
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 text-center">
+                <div class="inline-flex items-center justify-center w-16 h-16 bg-indigo-100 rounded-full mb-6">
+                    <svg class="w-8 h-8 text-indigo-600 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+                    </svg>
+                </div>
+                <h2 class="text-xl font-semibold text-gray-900 mb-2">Processing your files...</h2>
+                <p class="text-sm text-gray-500 mb-6" x-text="currentFile || 'Preparing...'"></p>
+
+                <!-- Progress Bar -->
+                <div class="w-full bg-gray-100 rounded-full h-3 mb-2 overflow-hidden">
+                    <div class="progress-bar bg-indigo-600 h-3 rounded-full" :style="`width: ${progress}%`"></div>
+                </div>
+                <p class="text-sm font-medium text-gray-600" x-text="`${progress}%`"></p>
+            </div>
+        </div>
+
+        <!-- STEP 4: Done -->
+        <div x-show="step === 'done'" x-transition class="fade-in">
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
+                <div class="text-center mb-8">
+                    <div class="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
+                        <svg class="w-8 h-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                        </svg>
+                    </div>
+                    <h2 class="text-xl font-semibold text-gray-900">All done!</h2>
+                    <p class="text-gray-500 mt-1" x-text="`${results.length} file${results.length > 1 ? 's' : ''} ready to download`"></p>
+                </div>
+
+                <!-- Processing Errors -->
+                <div x-show="processingErrors.length > 0" class="mb-6 bg-amber-50 border border-amber-200 text-amber-700 px-4 py-3 rounded-xl text-sm">
+                    <p class="font-medium mb-1">Some files had issues:</p>
+                    <template x-for="err in processingErrors" :key="err">
+                        <p class="text-xs" x-text="err"></p>
+                    </template>
+                </div>
+
+                <!-- Download All -->
+                <a :href="`/download-all/${jobId}`"
+                   class="block w-full py-3 px-4 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-colors text-center mb-6">
+                    Download All (ZIP)
+                </a>
+
+                <!-- Individual Files -->
+                <div class="space-y-2 max-h-80 overflow-y-auto">
+                    <template x-for="(file, index) in results" :key="index">
+                        <div class="result-item flex items-center justify-between py-2.5 px-4 bg-gray-50 rounded-lg">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <svg class="w-4 h-4 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                                </svg>
+                                <p class="text-sm text-gray-700 truncate" x-text="file"></p>
+                            </div>
+                            <a :href="`/download/${jobId}/${file}`"
+                               class="text-sm text-indigo-600 hover:text-indigo-800 font-medium shrink-0 ml-2">
+                                Download
+                            </a>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Start Over -->
+                <button @click="startOver()"
+                        class="mt-6 w-full py-3 px-4 border border-gray-300 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors">
+                    Process More Files
+                </button>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <p class="text-center text-gray-400 text-xs mt-10">Apple Media Formatter &mdash; Resize & encode for the App Store</p>
+    </div>
+</body>
+</html>
